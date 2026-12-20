@@ -1,0 +1,11 @@
+name = "swift-chatbot"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# claude-opus-5-5 gives the best answers. For a cheaper bot set "claude-haiku-5-5".
+CLAUDE_MODEL = "claude-opus-5-5"
+
+# Secret (never put it in this file):
+#   npx wrangler secret put ANTHROPIC_API_KEY
