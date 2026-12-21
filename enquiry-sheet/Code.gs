@@ -4,15 +4,16 @@
  * Paste this whole file into Extensions → Apps Script of your Google Sheet,
  * then deploy it as a Web app (steps in README.md).
  *
- * One row per conversation. The row is updated while the visitor keeps chatting,
+ * One row per conversation, with the Name, Mobile and Purpose the bot asks for.
+ * The row is updated while the visitor keeps chatting,
  * and you get one email when a new conversation is saved, plus another one
  * when the visitor shares a phone number or email.
  */
 
 const SHEET_NAME = 'Chat Enquiries';
 const NOTIFY_EMAIL = 'Swiftitsoftware@gmail.com';   // leave '' to switch emails off
-const HEADERS = ['Chat ID', 'Started', 'Last message', 'Phone', 'Email', 'Visitor messages',
-                 'First question', 'Page', 'Device', 'Conversation', 'Status'];
+const HEADERS = ['Chat ID', 'Started', 'Last message', 'Name', 'Mobile', 'Purpose of enquiry', 'Email',
+                 'Visitor messages', 'First question', 'Page', 'Device', 'Conversation', 'Status'];
 
 function doPost(e) {
   try {
@@ -24,9 +25,12 @@ function doPost(e) {
     const visitorLines = messages.filter(m => m && m.who === 'Visitor').map(m => clean_(m.text, 1500));
     if (!visitorLines.length) return json_({ ok: false, error: 'no visitor messages' });
 
+    const lead = data.lead || {};
     const allVisitorText = visitorLines.join('\n');
-    const phone = (allVisitorText.match(/\+?\d[\d\s-]{8,14}\d/) || [''])[0].trim();
-    const email = (allVisitorText.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [''])[0];
+    const phone = clean_(lead.phone, 25) || (allVisitorText.match(/\+?\d[\d\s-]{8,14}\d/) || [''])[0].trim();
+    const email = clean_(lead.email, 100) || (allVisitorText.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [''])[0];
+    const name = clean_(lead.name, 80);
+    const purpose = clean_(lead.purpose, 200);
     const conversation = messages.map(m => {
       const time = m.at ? Utilities.formatDate(new Date(m.at), Session.getScriptTimeZone(), 'HH:mm') : '';
       return '[' + time + '] ' + (m.who === 'Visitor' ? 'Visitor' : 'Bot') + ': ' + clean_(m.text, 1500);
@@ -43,7 +47,9 @@ function doPost(e) {
         chatId,
         data.started ? new Date(data.started) : new Date(),
         lastAt,
+        safe_(name),
         safe_(phone),
+        safe_(purpose),
         safe_(email),
         visitorLines.length,
         safe_(visitorLines[0].slice(0, 200)),
@@ -53,8 +59,8 @@ function doPost(e) {
       ];
       if (found) {
         const r = found.getRow();
-        const old = sheet.getRange(r, 4, 1, 2).getValues()[0];
-        contactIsNew = !!(phone || email) && !old[0] && !old[1];
+        const old = sheet.getRange(r, 5, 1, 3).getValues()[0];   // Mobile, Purpose, Email already saved?
+        contactIsNew = !!(phone || email) && !old[0] && !old[2];
         sheet.getRange(r, 1, 1, row.length).setValues([row]);   // keeps your Status column
       } else {
         isNew = true;
@@ -68,11 +74,13 @@ function doPost(e) {
 
     if (NOTIFY_EMAIL && (isNew || contactIsNew)) {
       const subject = (contactIsNew ? '📞 Website lead' : '💬 New website chat') +
-        (phone ? ' – ' + phone : email ? ' – ' + email : '') + ' – ' + visitorLines[0].slice(0, 60);
+        (name ? ' – ' + name : '') + (phone ? ' – ' + phone : email ? ' – ' + email : '') +
+        ' – ' + (purpose || visitorLines[0]).slice(0, 60);
       MailApp.sendEmail({
         to: NOTIFY_EMAIL,
         subject: subject,
-        body: 'Phone: ' + (phone || '-') + '\nEmail: ' + (email || '-') +
+        body: 'Name: ' + (name || '-') + '\nMobile: ' + (phone || '-') + '\nPurpose: ' + (purpose || '-') +
+              '\nEmail: ' + (email || '-') +
               '\nPage: ' + clean_(data.page, 300) + '\nDevice: ' + clean_(data.device, 20) +
               '\n\n' + conversation +
               '\n\nAll chats: ' + SpreadsheetApp.getActiveSpreadsheet().getUrl(),
@@ -98,10 +106,11 @@ function getSheet_() {
     sheet.appendRow(HEADERS);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold').setBackground('#1d2a4d').setFontColor('#ffffff');
-    sheet.setColumnWidth(7, 260);
-    sheet.setColumnWidth(10, 500);
+    sheet.setColumnWidth(6, 200);
+    sheet.setColumnWidth(9, 260);
+    sheet.setColumnWidth(12, 500);
     sheet.getRange('B:C').setNumberFormat('dd-mmm-yyyy hh:mm');
-    sheet.getRange('J:J').setWrap(true);
+    sheet.getRange('L:L').setWrap(true);
   }
   return sheet;
 }

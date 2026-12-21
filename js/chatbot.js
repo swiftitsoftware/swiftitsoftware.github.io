@@ -41,7 +41,7 @@
             id: 'greet',
             keys: ['hi', 'hello', 'hey', 'hii', 'namaste', 'good morning', 'good evening', 'good afternoon', 'start'],
             answer: 'Hello! 👋 I\'m the ' + CONFIG.botName + '. I can tell you about our Hospital Management System, Laboratory Information System, lab machine interfacing and custom software. What would you like to know?',
-            quick: ['Hospital software (HMS)', 'Lab software (LIS)', 'Machine interfacing', 'Book a free demo']
+            quick: ['Hospital software (HMS)', 'Lab software (LIS)', 'Machine interfacing', 'Book a free demo', 'Request a call back']
         },
         {
             id: 'hms',
@@ -149,7 +149,8 @@
         'book a free demo': 'demo',
         'pricing': 'price',
         'contact': 'contact',
-        'custom software': 'custom'
+        'custom software': 'custom',
+        'request a call back': 'contact'
     };
 
     var FALLBACK = {
@@ -219,6 +220,9 @@
     var log = [];            // full transcript saved to the Google Sheet
     var chat = { id: '', started: '' };
     var saveTimer = null, unsaved = false;
+    var lead = { name: '', phone: '', email: '', purpose: '' };   // details the visitor typed in the chat
+    var leadStep = '';       // 'name' | 'phone' | 'purpose' – what the bot just asked for
+    var leadAsked = false;   // the bot asks for details only once per chat (unless the visitor taps "Request a call back")
     var busy = false;
     var launcher, win, body, input, sendBtn;
 
@@ -316,6 +320,33 @@
         return t;
     }
 
+    /* ---------------- Collecting name, mobile number and purpose ---------------- */
+    var PURPOSES = ['HMS – Hospital software', 'LIS – Lab software', 'Lab machine interfacing',
+        'Custom software / website', 'Support for existing software', 'Other'];
+    var LEAD_ASK = {
+        name: function () {
+            return { html: 'May I know your <b>name</b>?', plain: 'May I know your name?' };
+        },
+        phone: function () {
+            var hi = lead.name ? 'Thanks, ' + lead.name + '! ' : '';
+            return { html: escapeHtml(hi) + 'What is your <b>mobile number</b>? Our team will call you.',
+                plain: hi + 'What is your mobile number? Our team will call you.' };
+        },
+        purpose: function () {
+            return { html: 'What is the <b>purpose of your enquiry</b>?', plain: 'What is the purpose of your enquiry?', quick: PURPOSES };
+        }
+    };
+    function nextMissing() {
+        return !lead.name ? 'name' : !(lead.phone || lead.email) ? 'phone' : !lead.purpose ? 'purpose' : '';
+    }
+
+    function botSay(html, quick, plain) {
+        history.push({ role: 'assistant', content: plain });
+        logMsg('Bot', plain);
+        addBot(html, quick);
+        scheduleSave();
+    }
+
     function localAnswer(text) {
         var intent = findIntent(text);
         return intent ? { html: intent.answer, quick: intent.quick } : { html: FALLBACK.answer, quick: FALLBACK.quick };
@@ -344,23 +375,94 @@
             scheduleSave();
         }
 
-        // Visitor typed a phone number or email: thank them and save right away.
+        function reply(html, quick, plain, saveNow) {
+            setTimeout(function () {
+                finish(html, quick, plain);
+                if (saveNow) { saveChat(false); }
+            }, 450);
+        }
+
+        // Ask for the next missing detail (name → mobile → purpose), or thank the visitor once all are in.
+        function leadReply(preHtml, prePlain) {
+            var step = nextMissing();
+            leadStep = step;
+            if (step) {
+                var q = LEAD_ASK[step]();
+                reply((preHtml ? preHtml + ' ' : '') + q.html, q.quick, (prePlain ? prePlain + ' ' : '') + q.plain);
+            } else {
+                var who = lead.name ? ', ' + lead.name : '';
+                reply('Thank you' + escapeHtml(who) + '! ✅ Our team will call you on <b>' + escapeHtml(lead.phone || lead.email) +
+                    '</b> shortly about <b>' + escapeHtml(lead.purpose) + '</b>. Anything else I can help you with?',
+                    ['Hospital software (HMS)', 'Lab software (LIS)', 'Machine interfacing'],
+                    'Thank you' + who + '! Our team will call you shortly.', true);
+            }
+        }
+
+        // Visitor tapped "Request a call back"
+        if (text.toLowerCase() === 'request a call back') {
+            leadAsked = true;
+            leadReply('Sure! 📞', 'Sure!');
+            return;
+        }
+
+        // "My name is ..." anywhere in the chat
+        var named = text.match(/(?:my name is|mera naam|name\s*[:-])\s*([A-Za-z][A-Za-z .']{1,40})/i);
+        if (named && !lead.name) { lead.name = named[1].replace(/\s+(hai|he|and|from)\b.*$/i, '').trim(); }
+
+        // Phone number or email typed anywhere
         var contact = findContact(text);
         if (contact) {
-            setTimeout(function () {
-                finish('Thank you! 🙏 We\'ve noted your ' + (contact.phone ? 'number <b>' + escapeHtml(contact.phone) + '</b>' : 'email <b>' + escapeHtml(contact.email) + '</b>') +
-                    '. Our team will contact you shortly. Anything else you\'d like to tell us – your hospital/lab name or what you need?',
-                    ['Hospital software (HMS)', 'Lab software (LIS)', 'Custom software'],
-                    'Thank you! We have noted your contact details. Our team will contact you shortly.');
-                saveChat(false);
-            }, 450);
+            if (contact.phone) { lead.phone = contact.phone; }
+            if (contact.email) { lead.email = contact.email; }
+        }
+
+        // Answers to the bot's questions
+        var isAnswer = text.length <= 150 && text.indexOf('?') === -1 && !QUICK_MAP[text.toLowerCase()];
+        var captured = !!contact || (named && leadStep === 'name');
+        if (!captured && leadStep === 'name' && isAnswer && text.length <= 50 &&
+            text.split(/\s+/).length <= 5 && !/\d/.test(text) && !findIntent(text)) {
+            lead.name = text.replace(/^(?:i am|i'm|this is|myself)\s+/i, '').replace(/\s+(hai|he|here)$/i, '').trim();
+            captured = true;
+        } else if (!captured && leadStep === 'phone' && isAnswer && /\d/.test(text)) {
+            reply('That number looks incomplete. Please type your 10-digit <b>mobile number</b>.', null,
+                'That number looks incomplete. Please type your 10-digit mobile number.');
             return;
+        } else if (!captured && leadStep === 'purpose' && isAnswer) {
+            lead.purpose = text.slice(0, 200);
+            captured = true;
+        }
+        if (captured) {
+            leadAsked = true;
+            leadReply(contact ? 'We\'ve noted your ' + (contact.phone ? 'number <b>' + escapeHtml(contact.phone) + '</b>' : 'email <b>' + escapeHtml(contact.email) + '</b>') + ' 🙏' : '',
+                contact ? 'We have noted your contact details.' : '');
+            return;
+        }
+
+        // After answering, ask for the visitor's details (once), or re-ask the pending question.
+        function followUp() {
+            var step = nextMissing();
+            if (!step) { leadStep = ''; return; }
+            var reask = !!leadStep;
+            if (!reask) {
+                if (leadAsked) { return; }
+                var it = findIntent(text);
+                if (it && (it.id === 'greet' || it.id === 'thanks')) { return; }
+            }
+            leadAsked = true;
+            leadStep = step;
+            var q = LEAD_ASK[step]();
+            busy = true;
+            setTimeout(function () {
+                botSay((reask ? '' : 'To help you better – ') + q.html, q.quick, (reask ? '' : 'To help you better – ') + q.plain);
+                busy = false;
+            }, 700);
         }
 
         function useLocal() {
             var a = localAnswer(text);
             setTimeout(function () {
                 finish(a.html, a.quick, el('div', null, a.html.replace(/<li>/g, '\n• ').replace(/<\/ul>/g, '\n')).textContent.trim());
+                followUp();
             }, 450);
         }
 
@@ -381,6 +483,7 @@
                 clearTimeout(timer);
                 if (!data || !data.reply) { throw new Error('empty'); }
                 finish(formatAi(data.reply), null, data.reply);
+                followUp();
             })
             .catch(function () { clearTimeout(timer); useLocal(); });
     }
@@ -399,7 +502,8 @@
 
     function scheduleSave() {
         clearTimeout(saveTimer);
-        saveTimer = setTimeout(function () { saveChat(false); }, CONFIG.saveDelayMs);
+        // while the visitor is answering name / mobile / purpose, wait longer so the saved row (and email) has all of it
+        saveTimer = setTimeout(function () { saveChat(false); }, leadStep ? 90000 : CONFIG.saveDelayMs);
     }
 
     function saveChat(leaving) {
@@ -411,6 +515,7 @@
             page: location.href,
             referrer: document.referrer || '',
             device: /Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'Mobile' : 'Desktop',
+            lead: lead,
             messages: log
         });
         unsaved = false;
@@ -440,7 +545,10 @@
                 history: history.slice(-20),
                 log: log,
                 chat: chat,
-                unsaved: unsaved
+                unsaved: unsaved,
+                lead: lead,
+                leadStep: leadStep,
+                leadAsked: leadAsked
             }));
         } catch (e) { /* storage unavailable */ }
     }
@@ -453,6 +561,9 @@
                 log = s.log || [];
                 chat = s.chat || chat;
                 unsaved = !!s.unsaved;
+                lead = s.lead || lead;
+                leadStep = s.leadStep || '';
+                leadAsked = !!s.leadAsked;
                 if (unsaved) { scheduleSave(); }
             }
         } catch (e) { /* ignore */ }

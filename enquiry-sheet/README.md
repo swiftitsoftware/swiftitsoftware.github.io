@@ -33,7 +33,10 @@ Visitors don't fill in any form: they just chat.
 |---|---|
 | Chat ID | One ID per visitor conversation |
 | Started / Last message | Date and time |
-| Phone / Email | Picked out automatically if the visitor typed them |
+| Name | The bot asks "May I know your name?" |
+| Mobile | The bot asks for it (also picked up if typed anywhere in the chat) |
+| Purpose of enquiry | The bot asks, with buttons: HMS, LIS, machine interfacing, custom software, support, other |
+| Email | Picked out automatically if the visitor typed one |
 | Visitor messages | How many messages the visitor sent |
 | First question | What they asked first |
 | Page / Device | Where they chatted from, mobile or desktop |
